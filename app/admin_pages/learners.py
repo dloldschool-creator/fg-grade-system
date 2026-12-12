@@ -16,6 +16,7 @@ until 2026-08-21 all four could be overwritten with no record at all.
 
 from datetime import date, datetime
 from functools import partial
+from typing import NamedTuple
 
 import streamlit as st
 
@@ -424,62 +425,84 @@ def _admission_record_form(session, learner: Learner, current_user, record=None)
             st.rerun()
 
 
+class Placement(NamedTuple):
+    """Where a learner is: `section` and `year` are the short pieces, for a
+    list row; `line` is the full sentence (section, year, adviser, status)
+    for a card. The year travels with the section because the newest
+    enrollment may be last year's, and a bare section name would read as
+    current."""
+
+    section: str
+    year: str
+    line: str
+
+
 def _placements(session, learner_ids) -> dict:
-    """Where each of `learner_ids` currently is, as one line of text.
+    """Where each of `learner_ids` currently is, as a `Placement`.
 
-    Only ever called for learners the viewer may *not* edit, and only for
-    the ones actually on screen. It is what turns "you can't change this
-    one" into something usable, by naming who can.
+    Called for every learner on screen. A read-only card needs it to say who
+    can change the learner; an editable card needs it because the edit forms
+    show only identity and contact details, so a Super Admin who had just
+    added someone could not see which section they had landed in.
 
-    Four queries, all batched, none inside the render loop.
+    **One query.** It runs on every keystroke of the search box (a fragment
+    rerun) and the database is ~85ms away, so the year, the section and its
+    adviser come back joined to the enrollment rather than fetched one table
+    at a time. None of it is inside the render loop.
     """
     if not learner_ids:
         return {}
 
-    enrollments = (
-        session.query(Enrollment).filter(Enrollment.learner_id.in_(list(learner_ids))).all()
-    )
-    if not enrollments:
-        return {}
-
-    years = {
-        row.id: row
-        for row in session.query(SchoolYear)
-        .filter(SchoolYear.id.in_({e.school_year_id for e in enrollments}))
+    rows = (
+        session.query(
+            Enrollment.learner_id,
+            SchoolYear.name,
+            Section.name,
+            User.full_name,
+            Enrollment.enrollment_status,
+        )
+        .outerjoin(SchoolYear, SchoolYear.id == Enrollment.school_year_id)
+        .outerjoin(Section, Section.id == Enrollment.section_id)
+        .outerjoin(User, User.id == Section.adviser_user_id)
+        .filter(Enrollment.learner_id.in_(list(learner_ids)))
         .all()
-    }
-    sections = {
-        row.id: row
-        for row in session.query(Section)
-        .filter(Section.id.in_({e.section_id for e in enrollments}))
-        .all()
-    }
-    adviser_ids = {s.adviser_user_id for s in sections.values() if s.adviser_user_id}
-    advisers = (
-        {row.id: row for row in session.query(User).filter(User.id.in_(adviser_ids)).all()}
-        if adviser_ids
-        else {}
     )
 
     # A learner has at most one enrollment per school year, and school
     # year names sort chronologically, so the newest is the one to name.
     newest = newest_per_learner(
-        (
-            enrollment.learner_id,
-            years[enrollment.school_year_id].name if enrollment.school_year_id in years else "",
-            enrollment,
-        )
-        for enrollment in enrollments
+        (learner_id, year_name or "", (section_name, adviser_name, status))
+        for learner_id, year_name, section_name, adviser_name, status in rows
     )
 
     lines = {}
-    for learner_id, (year_name, enrollment) in newest.items():
-        section = sections.get(enrollment.section_id)
-        adviser = advisers.get(section.adviser_user_id) if section else None
-        where = section.name if section else "an unnamed section"
-        who = adviser.full_name if adviser else "no adviser on record"
-        lines[learner_id] = f"{where} ({year_name}) — adviser: {who}"
+    for learner_id, (year_name, (section_name, adviser_name, status)) in newest.items():
+        where = section_name or "an unnamed section"
+        who = adviser_name or "no adviser on record"
+        line = f"{where} ({year_name}) — adviser: {who}"
+        # Plain ENROLLED is the ordinary case and needs no word; anything
+        # else (Transferred In, Dropped, ...) is exactly what a reader of
+        # this line is trying to find out.
+        if status != EnrollmentStatus.ENROLLED:
+            line += f" — status: {_status_label(status)}"
+        lines[learner_id] = Placement(where, year_name, line)
     return lines
+
+
+def _status_label(status) -> str:
+    """'TRANSFERRED_IN' -> 'Transferred In'; NLS stays an acronym."""
+    value = getattr(status, "value", str(status))
+    return value if value == "NLS" else value.replace("_", " ").title()
+
+
+def _placement_caption(placement: Placement | None) -> None:
+    """The line at the top of an editable learner's card saying where they
+    are, so the section, year, adviser and status are visible without
+    leaving the Masterlist."""
+    if placement:
+        st.caption(f"Enrolled in {placement.line}.")
+    else:
+        st.caption("Not enrolled in any section yet.")
 
 
 def _read_only_card(learner: Learner, placement: str | None) -> None:
@@ -967,7 +990,7 @@ def _learner_list(current_user, adviser_user_id, may_delete: bool) -> None:
             .filter(LearnerAdmissionRecord.learner_id.in_(list(mine_ids)))
             .all()
         } if mine else {}
-        placements = _placements(session, [learner.id for learner in others])
+        placements = _placements(session, [learner.id for learner in learners])
         grade_12 = grade_12_learner_ids(session, mine_ids)
 
         for learner in mine:
@@ -975,7 +998,14 @@ def _learner_list(current_user, adviser_user_id, may_delete: bool) -> None:
             if learner.middle_name:
                 label += f" {learner.middle_name[0]}."
             label += f"  —  LRN: {learner.lrn or 'not yet assigned'}"
+            # The section is in the row itself so a list can be scanned for
+            # a learner who landed somewhere wrong without opening every card.
+            placement = placements.get(learner.id)
+            label += "  —  " + (
+                f"{placement.section} ({placement.year})" if placement else "not enrolled"
+            )
             with st.expander(label):
+                _placement_caption(placement)
                 _identity_form(session, learner, current_user, may_delete=may_delete)
                 st.divider()
                 _contact_form(session, learner, current_user)
@@ -1004,7 +1034,10 @@ def _learner_list(current_user, adviser_user_id, may_delete: bool) -> None:
                 "make a change."
             )
             for learner in sorted(others, key=learner_sort_key):
-                _read_only_card(learner, placements.get(learner.id))
+                _read_only_card(
+                    learner,
+                    placements[learner.id].line if learner.id in placements else None,
+                )
 
 
 def render() -> None:

@@ -305,11 +305,11 @@ def _assert_called_once_outside_loops(tree):
 
 
 def test_placements_are_batched_above_the_read_only_cards():
-    """Four queries for the whole search result, not four per stranger
+    """One query for the whole search result, not one per stranger
     on it. The card loop holds no session call at all — which is also
     what keeps `tests/test_expander_cost.py` honest here."""
     source = inspect.getsource(page._placements)
-    assert source.count("session.query") == 4
+    assert source.count("session.query") == 1
     assert "session.get" not in source
 
     # The loop body itself, taken from the AST — slicing the source by
