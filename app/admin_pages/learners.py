@@ -1124,6 +1124,7 @@ def render() -> None:
                     # order and fail a foreign key check.
                     if flush_or_rollback(session):
                         message = f"Added {last_name}, {first_name}."
+                        created = _identity_values(learner)
                         if sy_choice is not None and section_choice is not None:
                             section = session.get(Section, section_choice)
                             session.add(
@@ -1136,6 +1137,15 @@ def render() -> None:
                                 )
                             )
                             message += f" Enrolled in {section.name}."
+                            # The enrollment has no entry of its own, so the
+                            # learner's creation is where "who put them in
+                            # which section, and when" has to be answerable
+                            # (rule 8). Names beside ids: the ids survive a
+                            # rename, the names make the log readable.
+                            created["enrolled_school_year"] = sy_by_id[sy_choice].name
+                            created["enrolled_section"] = section.name
+                            created["enrolled_school_year_id"] = sy_choice
+                            created["enrolled_section_id"] = section.id
                         # One entry per learner here, unlike the bulk
                         # panel: a single add is a deliberate act on a
                         # named person, and the LRN typed in it is what
@@ -1148,7 +1158,7 @@ def render() -> None:
                             object_type="learners",
                             object_id=learner.id,
                             user_id=current_user.id,
-                            new=_identity_values(learner),
+                            new=created,
                         )
                         # Sex and Birthdate keep their setting: a roster is
                         # typed in one sitting and the next learner is

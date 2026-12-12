@@ -1,22 +1,28 @@
+from datetime import datetime
+
 import streamlit as st
 
+from app import audit_service
 from app.admin_pages._helpers import (
     clear_text_fields,
     flash,
     flush_or_rollback,
+    generation_key,
     get_session,
     render_flashes,
     text_field,
     try_commit,
 )
 from app.auth import require_role
+from app.display_time import SCHOOL_TZ
+from app.encoding_window import lifts_passed_deadline
 from app.models.enums import GradeEncodingStatus, SchoolYearStatus
 from app.models.organization import School, SchoolYear, Term
-from app.text_rules import ADDRESS_MAX
+from app.text_rules import ADDRESS_MAX, REASON_MAX, clean_text, reason_problem
 
 
 def render() -> None:
-    require_role("SUPER_ADMIN")
+    current_user = require_role("SUPER_ADMIN")
     st.title("School Years & Terms")
     st.caption(
         "Set each term's dates here, and open or close grade encoding for it. "
@@ -85,7 +91,9 @@ def render() -> None:
                             help="Teachers can encode up to and including this date; "
                             "the day after, the Gradebook becomes read-only. To let "
                             "a teacher finish late, move the date or tick 'No "
-                            "deadline'.",
+                            "deadline' — once the deadline has passed, doing so needs a "
+                            "reason and is recorded in the Audit Log, whether or not "
+                            "the term is open.",
                         )
                         clear_deadline = st.checkbox(
                             "No deadline for this term",
@@ -104,12 +112,62 @@ def render() -> None:
                             help="OPEN lets subject teachers encode grades for this term "
                             "on the Gradebook page. Close it once grading is done.",
                         )
+                        lift_reason = st.text_area(
+                            "Reason (only needed when this save moves or clears a "
+                            "deadline that has already passed)",
+                            max_chars=REASON_MAX,
+                            key=generation_key(
+                                f"term_deadline_{term.id}", f"term_deadline_reason_{term.id}"
+                            ),
+                            placeholder="e.g. Teacher was on approved leave; "
+                            "Principal allowed until Oct 3",
+                        )
                         if st.form_submit_button(f"Save {term.name}"):
+                            today = datetime.now(SCHOOL_TZ).date()
+                            new_deadline = None if clear_deadline else deadline
+                            new_status = GradeEncodingStatus(encoding_status)
+                            old = {
+                                "grade_encoding_status": term.grade_encoding_status,
+                                "submission_deadline": term.submission_deadline,
+                            }
+                            lifted = lifts_passed_deadline(
+                                term.submission_deadline, new_deadline, today
+                            )
+                            if lifted:
+                                problem = reason_problem(lift_reason)
+                                if problem:
+                                    # Nothing has been assigned to `term` yet,
+                                    # so refusing here leaves it untouched.
+                                    flash(
+                                        "error",
+                                        f"{term.name} not saved. This removes a "
+                                        f"deadline that has already passed, so a "
+                                        f"reason is required: {problem}",
+                                    )
+                                    st.rerun()
                             term.start_date = t_start
                             term.end_date = t_end
-                            term.submission_deadline = None if clear_deadline else deadline
-                            term.grade_encoding_status = GradeEncodingStatus(encoding_status)
+                            term.submission_deadline = new_deadline
+                            term.grade_encoding_status = new_status
+                            if lifted:
+                                audit_service.record(
+                                    session,
+                                    action=audit_service.TERM_DEADLINE_LIFTED,
+                                    object_type="terms",
+                                    object_id=term.id,
+                                    user_id=current_user.id,
+                                    previous={**old, "term": term.name, "school_year": sy.name},
+                                    new={
+                                        "grade_encoding_status": new_status,
+                                        "submission_deadline": new_deadline,
+                                    },
+                                    reason=clean_text(lift_reason),
+                                )
                             session.commit()
+                            # A saved reason must not sit in the box to be
+                            # reused, unread, by the next lifted deadline on this
+                            # term. Only on success: a refused save keeps it.
+                            clear_text_fields(f"term_deadline_{term.id}")
                             flash("success", f"{term.name} saved.")
                             st.rerun()
 

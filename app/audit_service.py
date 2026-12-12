@@ -160,6 +160,14 @@ USER_RENAMED = "USER_RENAMED"
 # their own section.
 TEACHER_ASSIGNED = "TEACHER_ASSIGNED"
 TEACHER_UNASSIGNED = "TEACHER_UNASSIGNED"
+# A Super Admin removing a submission deadline that had already passed
+# (School Years & Terms) — moving it to a day that is not past, or clearing
+# it. Recorded whatever the term's OPEN/CLOSED switch says, because that is
+# what lets grades move after the school said they would not; clearing it
+# while CLOSED and opening the term afterwards would otherwise leave no
+# trace. `previous`/`new` hold the status and deadline, and the reason is
+# required like every other reopen.
+TERM_DEADLINE_LIFTED = "TERM_DEADLINE_LIFTED"
 DATA_IMPORTED = "DATA_IMPORTED"
 BACKUP_DOWNLOADED = "BACKUP_DOWNLOADED"
 # The one deliberate exception to "this module offers no update or delete"
@@ -186,6 +194,7 @@ REASON_REQUIRED = {
     LEARNER_MOVEMENT_EDITED,
     ENROLLMENT_SECTION_CORRECTED,
     ENROLLMENT_WITHDRAWN,
+    TERM_DEADLINE_LIFTED,
 }
 
 

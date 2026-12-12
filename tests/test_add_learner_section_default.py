@@ -139,3 +139,88 @@ def test_an_adviser_with_several_sections_must_choose():
 
     assert at.selectbox(key="new_learner_section").value is None
     assert _submit_label(at) == "Add"
+
+
+# --- the audit entry names the section and year -----------------------------
+
+CAPTURE_SCRIPT = SCRIPT.replace(
+    "page.render()",
+    """
+from app.models.admin import AuditLog
+
+
+def capture(session, message):
+    # Never commit: read what would have been written, then roll it back.
+    st.session_state["entries"] = [
+        (e.action, e.new_value) for e in session.new if isinstance(e, AuditLog)
+    ]
+    session.rollback()
+    return False
+
+
+page.try_commit = capture
+page.render()
+""",
+)
+
+
+def _add_learner(at, section_name):
+    if section_name is not None:
+        at.selectbox(key="new_learner_section").select(section_name).run(timeout=120)
+    last = next(w for w in at.text_input if w.key.startswith("add_learner.last_name"))
+    first = next(w for w in at.text_input if w.key.startswith("add_learner.first_name"))
+    last.set_value("ZZTEST")
+    first.set_value("AUDIT")
+    button = [b for b in at.get("button") if b.proto.form_id == "add_learner"][0]
+    # The button's label changes with the section; click whichever is there.
+    button.click().run(timeout=120)
+    assert not at.exception, [e.value for e in at.exception]
+
+
+def _real_user_id():
+    """`learners.created_by_user_id` is a foreign key, so a stand-in id that
+    is not in `users` fails the flush before the audit entry is built."""
+    from app.database import SessionLocal
+    from app.models.rbac import User
+
+    with SessionLocal() as s:
+        user = s.query(User).first()
+    if user is None:
+        pytest.skip("no users")
+    return str(user.id)
+
+
+def _entries(section_name):
+    year_id, year_name = _year_with_sections()
+    at = AppTest.from_string(
+        CAPTURE_SCRIPT.format(user_id=_real_user_id(), role="SUPER_ADMIN"),
+        default_timeout=120,
+    )
+    at.run(timeout=120)
+    at.selectbox(key="new_learner_sy").select(year_name).run(timeout=120)
+    _add_learner(at, section_name)
+    return year_name, at.session_state["entries"]
+
+
+def test_the_creation_entry_names_the_section_and_school_year_when_enrolled():
+    year_id, year_name = _year_with_sections()
+    probe = AppTest.from_string(
+        SCRIPT.format(user_id="00000000-0000-0000-0000-000000000001", role="SUPER_ADMIN"),
+        default_timeout=120,
+    )
+    probe.run(timeout=120)
+    probe.selectbox(key="new_learner_sy").select(year_name).run(timeout=120)
+    section_name = probe.selectbox(key="new_learner_section").options[1]
+
+    _, entries = _entries(section_name)
+    (action, new), = [e for e in entries if e[0] == "LEARNER_CREATED"]
+    assert new["enrolled_school_year"] == year_name
+    assert new["enrolled_section"] == section_name
+    assert new["enrolled_school_year_id"] and new["enrolled_section_id"]
+    assert new["last_name"] == "ZZTEST"
+
+
+def test_the_creation_entry_has_no_enrollment_fields_when_added_without_a_section():
+    _, entries = _entries(None)
+    (action, new), = [e for e in entries if e[0] == "LEARNER_CREATED"]
+    assert not [k for k in new if k.startswith("enrolled_")]

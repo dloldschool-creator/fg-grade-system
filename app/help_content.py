@@ -627,7 +627,10 @@ BY_ROLE = {
                 "encoding periods. A submission deadline, if set, also closes "
                 "encoding the day after it — opening the term does not override "
                 "that, so to let a teacher finish late, move the deadline or "
-                "tick **No deadline**.",
+                "tick **No deadline**. Once the deadline has passed, "
+                "moving or clearing it needs a **reason** and is recorded in "
+                "the Audit Log (action `TERM_DEADLINE_LIFTED`), whether or not "
+                "the term is open.",
             ),
             (
                 "School setup",

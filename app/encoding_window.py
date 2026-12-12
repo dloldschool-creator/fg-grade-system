@@ -34,3 +34,26 @@ def encoding_is_open(status_open: bool, deadline: date | None, today: date) -> b
     Terms — the switch alone no longer reopens a past-deadline term.
     """
     return status_open and days_past_deadline(deadline, today=today) is None
+
+
+def lifts_passed_deadline(
+    old_deadline: date | None, new_deadline: date | None, today: date
+) -> bool:
+    """Whether a save removes a deadline that has already passed — moved to
+    a day that is not past, or cleared.
+
+    Deliberately blind to the OPEN/CLOSED switch. An earlier version asked
+    "did this save make a late term encodable?", and two saves defeated it:
+    clear the passed deadline while the term is CLOSED (not a reopen, so
+    nothing recorded), then switch it OPEN (an ordinary open, with no
+    deadline left to compare). Lifting the deadline is the act that lets
+    grades move after the school said they would not, so it is the thing
+    recorded; the switch can follow at any time.
+
+    Moving a passed deadline to another passed day lifts nothing, and
+    neither does editing a deadline that has not passed yet.
+    """
+    return (
+        days_past_deadline(old_deadline, today=today) is not None
+        and days_past_deadline(new_deadline, today=today) is None
+    )

@@ -640,6 +640,31 @@ of each is in `docs/build-log.md`.
   that way. Shifted In/Out and the rest are unlimited. It is an app check,
   not a constraint, and duplicates already in the data are untouched.
   Not yet seen in a browser; `AppTest` can't reach the page without a login.
+- **A selectbox preselects its first option, so a list of sections alone
+  enrols people silently** (2026-12-12). Masterlist → Add learner listed
+  sections only, so a registrar adding a learner was put in ADRIA
+  (alphabetically first) without choosing it; the audit log showed
+  `LEARNER_CREATED` and nothing about a section. "No section yet" is now the
+  first option and the default, the button reads "Add and enroll in
+  <section>", and an adviser holding exactly **one** section keeps it
+  preselected (it can only be their own). Enrolling through Add has no entry
+  of its own, so `LEARNER_CREATED` carries `enrolled_section` /
+  `enrolled_school_year` (names) and their `_id`s when it enrolls. The
+  Enrollment page's bulk enroll still writes no audit entry.
+- **Removing a passed submission deadline is audited and needs a reason**
+  (2026-12-12, `TERM_DEADLINE_LIFTED`). School Years & Terms is the only
+  place the deadline moves, and it used to write nothing.
+  `encoding_window.lifts_passed_deadline` is the rule: the **old** deadline
+  had passed and the new one is cleared or not past. It is **blind to the
+  OPEN/CLOSED switch on purpose** — the first version asked "did the term
+  end up open?" and two saves beat it (clear the deadline while CLOSED,
+  which wrote nothing, then open the term, which had no deadline left to
+  compare). Moving a passed deadline to another passed day, or editing one
+  that has not passed, is not recorded; closing a term in the same save that
+  clears its passed deadline *is*, and needs the reason too. Ordinary term
+  saves (dates, closing) are still unaudited. Tests drive the real page with
+  `session.commit` swapped for a capture-and-rollback, so nothing reaches
+  the live database.
 - **Withdrawing an enrollment is not a movement, and it is the one
   delete of a learner's year** (2026-10-14). The school keeps this system
   in step with DepEd's LIS, and the school head may direct that a learner

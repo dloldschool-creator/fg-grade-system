@@ -87,6 +87,7 @@ ACTION_GROUPS = {
         audit_service.SUBJECT_OFFERING_CHANGED,
         audit_service.SUBJECT_UNITS_CHANGED,
         audit_service.CALENDAR_DAY_CHANGED,
+        audit_service.TERM_DEADLINE_LIFTED,
     ],
     # Its own group: "who can get into this system, and who gave them the
     # password" is a question asked on its own, not while looking through
