@@ -47,8 +47,12 @@ DASH = "—"
 
 def _fmt(value):
     """Grades are always whole numbers (every formula in the spec rounds,
-    §60) — display as a plain int, not the raw Decimal(5,2)'s "93.00"."""
-    return int(value) if value is not None else DASH
+    §60) — display as a plain int, not the raw Decimal(5,2)'s "93.00".
+
+    Always text: these columns mix grades with DASH, and a column of ints
+    and strings makes Streamlit's Arrow conversion fail and log a warning
+    on every render before falling back to strings anyway."""
+    return str(int(value)) if value is not None else DASH
 
 
 def _fmt_units(value):

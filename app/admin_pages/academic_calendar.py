@@ -60,16 +60,18 @@ def _summary_table(session, school_year: SchoolYear) -> None:
             {
                 "Month": f"{_calendar.month_name[month]} {year}",
                 "Class days": actual,
-                "Planned class days": target if target is not None else "—",
-                "Diff": (actual - target) if target is not None else "—",
+                # Text, not int: these columns mix numbers with "—", which
+                # Streamlit's Arrow conversion can't type and logs about.
+                "Planned class days": str(target) if target is not None else "—",
+                "Diff": str(actual - target) if target is not None else "—",
             }
         )
     rows.append(
         {
             "Month": "TOTAL",
             "Class days": total_actual,
-            "Planned class days": total_target or "—",
-            "Diff": (total_actual - total_target) if total_target else "—",
+            "Planned class days": str(total_target) if total_target else "—",
+            "Diff": str(total_actual - total_target) if total_target else "—",
         }
     )
     st.table(rows)

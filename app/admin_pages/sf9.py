@@ -25,7 +25,9 @@ DASH = "—"
 
 
 def _fmt(value):
-    return int(value) if value is not None else DASH
+    # Text, not int: the preview's columns mix grades with DASH, which
+    # Streamlit's Arrow conversion can't type and logs a warning about.
+    return str(int(value)) if value is not None else DASH
 
 
 def _deferred_builders(enrollment_id):

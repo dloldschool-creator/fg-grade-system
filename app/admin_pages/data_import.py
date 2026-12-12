@@ -56,7 +56,8 @@ def _recent_jobs(session) -> None:
                 "File": job.file_path,
                 "Status": job.status.value,
                 "Rows": job.row_count,
-                "Imported": job.imported_count if job.imported_count is not None else "—",
+                # Text: a column mixing ints with "—" trips Arrow's typing.
+                "Imported": str(job.imported_count) if job.imported_count is not None else "—",
                 "Errors": len(job.validation_errors) if job.validation_errors else 0,
             }
             for job in jobs
