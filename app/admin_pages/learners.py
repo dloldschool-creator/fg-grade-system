@@ -21,6 +21,7 @@ import streamlit as st
 
 from app import audit_service
 from app.admin_pages._helpers import (
+    _forget_stale,
     clear_text_fields,
     flush_or_rollback,
     generation_key,
@@ -1050,10 +1051,25 @@ def render() -> None:
             sections = section_query.order_by(Section.name).all()
             section_by_id = {s.id: s for s in sections}
             if sections:
+                # "No section yet" is first and is the default: a selectbox
+                # preselects its first option, so listing sections alone
+                # enrolled people in whichever sorted first (ADRIA) without
+                # anyone choosing it. Enrolling must be a deliberate pick.
+                section_options = [None] + [s.id for s in sections]
+                _forget_stale("new_learner_section", section_options)
+                # An adviser holding exactly one section can only enrol into
+                # their own, so preselecting it is not a silent default to a
+                # stranger's section. Everyone else must choose.
+                only_own_section = adviser_user_id is not None and len(sections) == 1
                 section_choice = st.selectbox(
                     "Section",
-                    options=[s.id for s in sections],
-                    format_func=lambda v: section_by_id[v].name,
+                    options=section_options,
+                    format_func=lambda v: (
+                        "— no section yet (add without enrolling) —"
+                        if v is None
+                        else section_by_id[v].name
+                    ),
+                    index=1 if only_own_section else 0,
                     key="new_learner_section",
                 )
             elif adviser_user_id is not None:
@@ -1074,7 +1090,11 @@ def render() -> None:
             birthdate = col3.date_input("Birthdate", value=date(2009, 1, 1), key="new_bd")
             lrn = text_field("LRN (12 digits, blank if not yet assigned)", key="add_learner.lrn")
 
-            if st.form_submit_button("Add"):
+            if st.form_submit_button(
+                "Add"
+                if section_choice is None
+                else f"Add and enroll in {section_by_id[section_choice].name}"
+            ):
                 last_name = normalize_name(last_name)
                 first_name = normalize_name(first_name)
                 if not last_name or not first_name:
