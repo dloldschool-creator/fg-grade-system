@@ -1169,6 +1169,15 @@ never commits, so nothing reaches the school's data. That is the
 technique to reuse for any future metric, because the alternative is
 shipping a `GROUP BY` that has never seen a grade.
 
+**`term_grades` is no longer empty** (teachers started encoding; the two
+band and at-risk tests failed on 2026-12-12 because of it). Tests written
+against an empty table must not assume that any more: pick an offering
+whose whole section × term is ungraded (`_offering_with_nothing_graded`),
+and seed only **active-status** enrollments, because the stats count the
+four `ACTIVE_ENROLLMENT_STATUSES` and a transferred-out learner in the
+roster is seeded and then not counted. Assert over the learners you seeded,
+never a before/after difference over the whole offering.
+
 **`recompute_enrollment_grades` calls `session.commit()`**
 (`app/grading_service.py`), so it cannot appear in a rolled-back test —
 running it against the live database writes permanently. The at-risk

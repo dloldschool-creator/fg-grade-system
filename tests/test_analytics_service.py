@@ -413,35 +413,91 @@ def test_a_subject_nobody_has_been_graded_in_has_no_percentage():
 # --- The bucketing SQL, against the real database --------------------------
 
 
+def _offering_with_nothing_graded(session, school_year, learners):
+    """An offering whose whole (section, term) holds no grades, in a section
+    with at least `learners` enrolled — or, if teachers have since graded
+    every one, the first offering with a big enough roster after clearing
+    that section and term *inside the uncommitted transaction*.
+
+    `subject_grade_stats` rolls up per section x term across every subject,
+    so a test asserting exact band counts needs the whole cell to itself.
+    `.first()` used to be enough while `term_grades` was empty; it is not
+    now that teachers are encoding, and the test then collided with a real
+    grade (unique key) or counted it. The clearing fallback is undone by the
+    fixture's rollback, so the real rows are untouched.
+    """
+    from sqlalchemy import func
+
+    from app.models.grades import TermGrade
+    from app.models.learners import Enrollment
+    from app.models.subjects import SectionSubjectOffering as Offering
+
+    graded_cells = {
+        (section_id, term_id)
+        for section_id, term_id in session.query(Offering.section_id, Offering.term_id)
+        .join(TermGrade, TermGrade.section_subject_offering_id == Offering.id)
+        .filter(Offering.school_year_id == school_year.id)
+        .distinct()
+        .all()
+    }
+    roster_size = dict(
+        session.query(Enrollment.section_id, func.count(Enrollment.id))
+        .filter(
+            Enrollment.school_year_id == school_year.id,
+            Enrollment.enrollment_status.in_(ACTIVE_ENROLLMENT_STATUSES),
+        )
+        .group_by(Enrollment.section_id)
+        .all()
+    )
+    offerings = session.query(Offering).filter_by(school_year_id=school_year.id).all()
+    big_enough = [o for o in offerings if roster_size.get(o.section_id, 0) >= learners]
+    if not big_enough:
+        pytest.skip(f"needs {learners} learners in an offering's section")
+    for offering in big_enough:
+        if (offering.section_id, offering.term_id) not in graded_cells:
+            return offering
+
+    offering = big_enough[0]
+    cell = [
+        o.id
+        for o in offerings
+        if o.section_id == offering.section_id and o.term_id == offering.term_id
+    ]
+    session.query(TermGrade).filter(
+        TermGrade.section_subject_offering_id.in_(cell)
+    ).delete(synchronize_session=False)
+    session.flush()
+    return offering
+
+
 def test_grades_land_in_the_right_bands(session, school_year):
     """The one thing no pure test can reach: that Postgres buckets the
     grades the way the labels claim.
 
     Writes a handful of grade rows, reads them back through the aggregate
     and **rolls back** — the fixture never commits, so nothing here
-    reaches the school's data. It is worth the trouble because
-    `term_grades` is still empty in this database, which means the
-    grouping would otherwise ship having never run against a single row.
+    reaches the school's data. It was written when `term_grades` was empty,
+    so the grouping had never run against a single row; teachers are
+    encoding now, which is why it picks a section and term with nothing
+    graded (see `_offering_with_nothing_graded`).
     """
     from app.models.grades import TermGrade
     from app.models.learners import Enrollment
-    from app.models.subjects import SectionSubjectOffering
 
-    offering = (
-        session.query(SectionSubjectOffering)
-        .filter_by(school_year_id=school_year.id)
-        .first()
-    )
-    if offering is None:
-        pytest.skip("no offerings in this school year")
+    offering = _offering_with_nothing_graded(session, school_year, 6)
+    # Active enrollments only: the stats count the same four statuses as the
+    # rest of the page, so a transferred-out learner in the roster would be
+    # seeded with a grade and then not counted.
     roster = (
         session.query(Enrollment)
-        .filter_by(school_year_id=school_year.id, section_id=offering.section_id)
+        .filter(
+            Enrollment.school_year_id == school_year.id,
+            Enrollment.section_id == offering.section_id,
+            Enrollment.enrollment_status.in_(ACTIVE_ENROLLMENT_STATUSES),
+        )
         .limit(6)
         .all()
     )
-    if len(roster) < 6:
-        pytest.skip("needs six learners in the offering's section")
 
     # One grade per band, plus a second below-passing one, plus the
     # passing mark exactly — the boundary that is easiest to get wrong.
@@ -806,13 +862,17 @@ def test_only_grades_below_the_mark_appear_and_the_mark_itself_passes(
     if offering is None:
         pytest.skip("no offerings")
 
-    before = len(subject_learners_at_risk(session, school_year.id, (offering.id,)).rows)
     roster = _seed_offering_grades(session, offering, [68, 74, 75, 80])
 
     report = subject_learners_at_risk(session, school_year.id, (offering.id,))
     flagged = {r.enrollment_id: r for r in report.rows}
 
-    assert len(report.rows) - before == 2, "only 68 and 74 should flag"
+    # Counted over the four learners seeded here, not the whole offering:
+    # a teacher's real grades for other learners may also be below the mark,
+    # and the seed replaces the roster's own real grades in this
+    # transaction, so a before/after difference would count them wrongly.
+    seeded = {e.id for e in roster}
+    assert len(seeded & flagged.keys()) == 2, "only 68 and 74 should flag"
     assert roster[0].id in flagged and roster[1].id in flagged
     assert roster[2].id not in flagged, "the passing mark itself must pass"
     assert roster[3].id not in flagged
